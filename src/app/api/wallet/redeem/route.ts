@@ -2,24 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import crypto from 'crypto';
 import { normalizePhoneNumber, sendWhatsAppMessage } from '@/lib/fonnte';
+import { normalizeEmail } from '@/lib/customer-auth';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { phone: rawPhone, rewardId, merchantSlug } = body;
+    const { phone: rawPhone, email: rawEmail, rewardId } = body;
 
-    if (!rawPhone || !rewardId) {
+    if ((!rawPhone && !rawEmail) || !rewardId) {
       return NextResponse.json(
-        { error: 'Nomor telepon dan ID reward wajib diisi' },
+        { error: 'Nomor WhatsApp/Email dan ID reward wajib diisi' },
         { status: 400 }
       );
     }
 
-    const phone = normalizePhoneNumber(rawPhone);
+    const phone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
+    const email = rawEmail ? normalizeEmail(rawEmail) : null;
 
-    const customer = await prisma.customer.findUnique({
-      where: { phone },
-    });
+    const customer = phone
+      ? await prisma.customer.findUnique({ where: { phone } })
+      : await prisma.customer.findUnique({ where: { email: email! } });
 
     if (!customer) {
       return NextResponse.json({ error: 'Customer tidak ditemukan' }, { status: 404 });
@@ -158,13 +160,15 @@ export async function POST(req: NextRequest) {
       `Tunjukkan kode voucher ini kepada kasir saat pembayaran.\n` +
       `Selamat menikmati! ✨`;
 
-    sendWhatsAppMessage({
-      phone,
-      message: waMsg,
-      merchantId: reward.merchantId,
-      customerId: customer.id,
-      customToken: reward.merchant.fonnteToken,
-    }).catch((err) => console.error('WA notification error:', err));
+    if (phone) {
+      sendWhatsAppMessage({
+        phone,
+        message: waMsg,
+        merchantId: reward.merchantId,
+        customerId: customer.id,
+        customToken: reward.merchant.fonnteToken,
+      }).catch((err) => console.error('WA notification error:', err));
+    }
 
     return NextResponse.json({
       success: true,

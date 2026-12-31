@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { normalizePhoneNumber } from '@/lib/fonnte';
+import { normalizeEmail } from '@/lib/customer-auth';
 
 export async function GET(
   req: NextRequest,
@@ -10,6 +11,7 @@ export async function GET(
     const { merchantSlug } = await params;
     const { searchParams } = new URL(req.url);
     const rawPhone = searchParams.get('phone');
+    const rawEmail = searchParams.get('email');
 
     const merchant = await prisma.merchant.findUnique({
       where: { slug: merchantSlug },
@@ -41,7 +43,7 @@ export async function GET(
       return NextResponse.json({ error: 'Merchant tidak ditemukan' }, { status: 404 });
     }
 
-    if (!rawPhone) {
+    if (!rawPhone && !rawEmail) {
       return NextResponse.json({
         merchant,
         wallet: null,
@@ -51,17 +53,18 @@ export async function GET(
       });
     }
 
-    const phone = normalizePhoneNumber(rawPhone);
+    const phone = rawPhone ? normalizePhoneNumber(rawPhone) : null;
+    const email = rawEmail ? normalizeEmail(rawEmail) : null;
 
-    const customer = await prisma.customer.findUnique({
-      where: { phone },
-    });
+    const customer = phone
+      ? await prisma.customer.findUnique({ where: { phone } })
+      : await prisma.customer.findUnique({ where: { email: email! } });
 
     if (!customer) {
       return NextResponse.json({
         merchant,
         wallet: { totalPoints: 0, lifetimePoints: 0 },
-        customer: { phone },
+        customer: { phone, email },
         batches: [],
         redemptions: [],
       });

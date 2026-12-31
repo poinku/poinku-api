@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Loyalti API",
-  description: "Backend API service for Loyalti merchant portal, admin dashboard, and mobile app.",
+  title: "Poinku API",
+  description: "Backend API service for Poinku merchant portal, admin dashboard, and mobile app.",
 };
 
 export default function RootLayout({

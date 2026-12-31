@@ -205,7 +205,7 @@ export function buildPhoneBindNotificationMessage({
 }): string {
   const labelLine = label ? `🏷️ *Label:* ${label}\n` : '';
   return (
-    `✅ *Nomor WhatsApp Berhasil Terhubung ke Akun Loyalti!*\n\n` +
+    `✅ *Nomor WhatsApp Berhasil Terhubung ke Akun Poinku!*\n\n` +
     `📱 *Nomor WA:* ${displayPhone}\n` +
     labelLine +
     `📧 *Email Akun:* ${email}\n\n` +

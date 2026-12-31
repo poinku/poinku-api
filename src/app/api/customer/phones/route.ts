@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
         customerId: existingCustomer?.id,
         message: buildPhoneBindNotificationMessage({
           displayPhone,
-          email: session.account.email,
+          email: session.account.email || 'Akun Member Poinku',
           label: phoneLink.label,
           accountUrl: `${baseUrl}/account`,
         }),

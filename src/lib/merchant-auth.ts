@@ -1,0 +1,144 @@
+import crypto from 'crypto';
+import { cookies } from 'next/headers';
+import type { NextRequest } from 'next/server';
+import prisma from './prisma';
+
+export const MERCHANT_SESSION_COOKIE = 'poinku_merchant_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(derived, storedBuf);
+}
+
+export function extractBearerToken(req?: NextRequest | Request): string | null {
+  if (!req) return null;
+  const auth = req.headers.get('authorization');
+  if (!auth) return null;
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : null;
+}
+
+export function slugifyStoreName(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '') || 'store';
+}
+
+export async function createMerchantSession(accountId: string) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  await prisma.merchantSession.create({
+    data: {
+      accountId,
+      token,
+      expiresAt,
+    },
+  });
+
+  return { token, expiresAt };
+}
+
+export async function getMerchantSessionToken(req?: NextRequest | Request): Promise<string | null> {
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  const cookieStore = await cookies();
+  return cookieStore.get(MERCHANT_SESSION_COOKIE)?.value ?? null;
+}
+
+export async function getMerchantSession(req?: NextRequest | Request) {
+  const token = await getMerchantSessionToken(req);
+  if (!token) return null;
+
+  const session = await prisma.merchantSession.findUnique({
+    where: { token },
+    include: {
+      account: {
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          phone: true,
+          createdAt: true,
+        },
+      },
+    },
+  });
+
+  if (!session || session.expiresAt <= new Date()) {
+    if (session) {
+      await prisma.merchantSession.delete({ where: { id: session.id } }).catch(() => {});
+    }
+    return null;
+  }
+
+  return session;
+}
+
+export async function getMerchantAccountStores(accountId: string) {
+  const memberships = await prisma.merchantMember.findMany({
+    where: { accountId },
+    include: {
+      merchant: {
+        include: {
+          pointSystems: {
+            where: { isActive: true },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              icon: true,
+              ruleType: true,
+              pointsPerUnit: true,
+              amountPerPoint: true,
+              minSpendAmount: true,
+              maxPointsPerTx: true,
+              pointValidityDays: true,
+            },
+          },
+          _count: {
+            select: {
+              rewards: true,
+              wallets: true,
+              claimTokens: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  return memberships.map((m) => ({
+    role: m.role,
+    id: m.merchant.id,
+    name: m.merchant.name,
+    slug: m.merchant.slug,
+    description: m.merchant.description,
+    logoUrl: m.merchant.logoUrl,
+    primaryColor: m.merchant.primaryColor,
+    address: m.merchant.address,
+    phone: m.merchant.phone,
+    email: m.merchant.email,
+    qrExpiryMinutes: m.merchant.qrExpiryMinutes,
+    pointSystems: m.merchant.pointSystems,
+    counts: m.merchant._count,
+  }));
+}

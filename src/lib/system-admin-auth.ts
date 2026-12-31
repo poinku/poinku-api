@@ -2,11 +2,11 @@ import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import prisma from './prisma';
 
-export const SYSTEM_ADMIN_COOKIE = 'loyalti_system_admin_session';
+export const SYSTEM_ADMIN_COOKIE = 'poinku_system_admin_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 function getAdminSecret(): string {
-  return process.env.SYSTEM_ADMIN_SECRET || process.env.SYSTEM_ADMIN_PASSWORD || 'loyalti-dev-system-admin-secret';
+  return process.env.SYSTEM_ADMIN_SECRET || process.env.SYSTEM_ADMIN_PASSWORD || 'poinku-dev-system-admin-secret';
 }
 
 export function getConfiguredAdminPassword(): string {
@@ -209,7 +209,7 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
       include: {
         merchant: { select: { name: true } },
         reward: { select: { title: true } },
-        customer: { select: { phone: true } },
+        customer: { select: { phone: true, email: true } },
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -251,7 +251,7 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
     })),
     customerAccounts: customerAccounts.map((acc) => ({
       id: acc.id,
-      email: acc.email,
+      email: acc.email || '(WhatsApp Only)',
       name: acc.name,
       createdAt: acc.createdAt.toISOString(),
       phones: acc.phoneLinks.map((p) => ({
@@ -279,7 +279,7 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
       voucherCode: r.voucherCode,
       merchantName: r.merchant.name,
       rewardTitle: r.reward.title,
-      customerPhone: r.customer.phone,
+      customerPhone: r.customer.phone || r.customer.email || '-',
       pointsSpent: r.pointsSpent,
       status: r.status,
       expiresAt: r.expiresAt.toISOString(),

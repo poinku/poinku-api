@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
           name: merchantName || 'Kedai Kopi Demo',
           slug: 'demo-kopi-' + Math.floor(100 + Math.random() * 900),
           logoUrl: icon || '☕',
-          description: 'Merchant demo untuk uji coba platform Loyalti.',
+          description: 'Merchant demo untuk uji coba platform Poinku.',
           pointSystems: {
             create: {
               name: 'Stempel Kunjungan',

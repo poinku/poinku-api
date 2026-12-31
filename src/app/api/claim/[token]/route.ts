@@ -5,6 +5,8 @@ import {
   sendWhatsAppMessage,
   buildClaimNotificationMessage,
 } from '@/lib/fonnte';
+import { getCustomerSession, isValidEmail, normalizeEmail } from '@/lib/customer-auth';
+import { sendEmailMessage } from '@/lib/email';
 
 export async function GET(
   req: NextRequest,
@@ -67,6 +69,7 @@ export async function GET(
       billReference: claimToken.billReference,
       status: currentStatus,
       claimedByPhone: claimToken.claimedByPhone,
+      claimedByEmail: claimToken.claimedByEmail,
       expiresAt: claimToken.expiresAt,
       merchant: claimToken.merchant,
       pointSystem: claimToken.pointSystem,
@@ -84,17 +87,60 @@ export async function POST(
 ) {
   try {
     const { token } = await params;
-    const body = await req.json();
-    const { phone, name } = body;
+    const body = await req.json().catch(() => ({}));
+    let { phone, email, name } = body;
 
-    if (!phone || phone.trim().length < 8) {
+    // Support auto-claim from signed-in Poinku Customer app (Bearer token or cookie)
+    if (
+      !(typeof phone === 'string' && phone.trim().length > 0) &&
+      !(typeof email === 'string' && email.trim().length > 0)
+    ) {
+      const session = await getCustomerSession(req);
+      if (session?.account) {
+        const primaryPhone = session.account.phoneLinks[0]?.phone;
+        if (primaryPhone) {
+          phone = primaryPhone;
+        } else if (session.account.email) {
+          email = session.account.email;
+        }
+        if (!name && session.account.name) {
+          name = session.account.name;
+        }
+      }
+    }
+
+    const hasPhone = typeof phone === 'string' && phone.trim().length > 0;
+    const hasEmail = typeof email === 'string' && email.trim().length > 0;
+
+    if (!hasPhone && !hasEmail) {
       return NextResponse.json(
-        { error: 'Nomor WhatsApp wajib diisi dengan benar (min. 8 digit).' },
+        { error: 'Masukkan nomor WhatsApp atau alamat email untuk klaim stempel.' },
         { status: 400 }
       );
     }
 
-    const normalizedPhone = normalizePhoneNumber(phone);
+    let normalizedPhone: string | null = null;
+    let normalizedEmail: string | null = null;
+
+    if (hasPhone) {
+      const digitsOnly = phone.replace(/[^0-9]/g, '');
+      if (digitsOnly.length < 8) {
+        return NextResponse.json(
+          { error: 'Nomor WhatsApp wajib diisi dengan benar (min. 8 digit).' },
+          { status: 400 }
+        );
+      }
+      normalizedPhone = normalizePhoneNumber(phone);
+    } else if (hasEmail) {
+      const candidate = normalizeEmail(email);
+      if (!isValidEmail(candidate)) {
+        return NextResponse.json(
+          { error: 'Format alamat email tidak valid.' },
+          { status: 400 }
+        );
+      }
+      normalizedEmail = candidate;
+    }
 
     // Retrieve token
     const claimToken = await prisma.claimToken.findUnique({
@@ -115,7 +161,7 @@ export async function POST(
     if (claimToken.status === 'CLAIMED') {
       return NextResponse.json(
         {
-          error: `Stempel ini sudah diklaim sebelumnya oleh ${claimToken.claimedByPhone}.`,
+          error: `Stempel ini sudah diklaim sebelumnya oleh ${claimToken.claimedByPhone || claimToken.claimedByEmail || 'member lain'}.`,
           alreadyClaimed: true,
         },
         { status: 409 }
@@ -139,17 +185,28 @@ export async function POST(
 
     // Process claim in a database transaction
     const claimResult = await prisma.$transaction(async (tx) => {
-      // 1. Find or create customer
-      const customer = await tx.customer.upsert({
-        where: { phone: normalizedPhone },
-        update: {
-          name: name ? name.trim() : undefined,
-        },
-        create: {
-          phone: normalizedPhone,
-          name: name ? name.trim() : null,
-        },
-      });
+      // 1. Find or create customer (by phone or email)
+      const customer = normalizedPhone
+        ? await tx.customer.upsert({
+            where: { phone: normalizedPhone },
+            update: {
+              name: name ? name.trim() : undefined,
+            },
+            create: {
+              phone: normalizedPhone,
+              name: name ? name.trim() : null,
+            },
+          })
+        : await tx.customer.upsert({
+            where: { email: normalizedEmail! },
+            update: {
+              name: name ? name.trim() : undefined,
+            },
+            create: {
+              email: normalizedEmail!,
+              name: name ? name.trim() : null,
+            },
+          });
 
       // 2. Find or create customer wallet for this merchant
       let wallet = await tx.customerWallet.findUnique({
@@ -178,6 +235,7 @@ export async function POST(
         data: {
           status: 'CLAIMED',
           claimedByPhone: normalizedPhone,
+          claimedByEmail: normalizedEmail,
           claimedAt: new Date(),
         },
       });
@@ -221,7 +279,9 @@ export async function POST(
     // Build wallet URL for customer
     const baseUrl =
       process.env.NEXT_PUBLIC_APP_URL || `${req.nextUrl.protocol}//${req.nextUrl.host}`;
-    const walletUrl = `${baseUrl}/wallet/${claimToken.merchant.slug}?phone=${normalizedPhone}`;
+    const walletUrl = normalizedPhone
+      ? `${baseUrl}/wallet/${claimToken.merchant.slug}?phone=${encodeURIComponent(normalizedPhone)}`
+      : `${baseUrl}/wallet/${claimToken.merchant.slug}?email=${encodeURIComponent(normalizedEmail!)}`;
 
     // Format expiration note
     let expiryNote = '';
@@ -234,30 +294,45 @@ export async function POST(
       expiryNote = `Stempel ini berlaku hingga ${formattedDate} (${claimToken.pointSystem.pointValidityDays} hari).`;
     }
 
-    // Build WhatsApp message
-    const waMessage = buildClaimNotificationMessage({
-      merchantName: claimToken.merchant.name,
-      pointsEarned: claimToken.points,
-      pointSystemName: claimToken.pointSystem.name,
-      totalBalance: claimResult.wallet.totalPoints,
-      availableRewards: activeRewards.map((r) => ({
-        title: r.title,
-        pointsCost: r.pointsCost,
-      })),
-      walletUrl,
-      expirationNote: expiryNote,
-    });
+    if (normalizedPhone) {
+      // Build WhatsApp message
+      const waMessage = buildClaimNotificationMessage({
+        merchantName: claimToken.merchant.name,
+        pointsEarned: claimToken.points,
+        pointSystemName: claimToken.pointSystem.name,
+        totalBalance: claimResult.wallet.totalPoints,
+        availableRewards: activeRewards.map((r) => ({
+          title: r.title,
+          pointsCost: r.pointsCost,
+        })),
+        walletUrl,
+        expirationNote: expiryNote,
+      });
 
-    // Send WhatsApp notification via Fonnte asynchronously
-    sendWhatsAppMessage({
-      phone: normalizedPhone,
-      message: waMessage,
-      merchantId: claimToken.merchantId,
-      customerId: claimResult.customer.id,
-      customToken: claimToken.merchant.fonnteToken,
-    }).catch((err) => {
-      console.error('Async WhatsApp send failed:', err);
-    });
+      // Send WhatsApp notification via Fonnte asynchronously
+      sendWhatsAppMessage({
+        phone: normalizedPhone,
+        message: waMessage,
+        merchantId: claimToken.merchantId,
+        customerId: claimResult.customer.id,
+        customToken: claimToken.merchant.fonnteToken,
+      }).catch((err) => {
+        console.error('Async WhatsApp send failed:', err);
+      });
+    } else if (normalizedEmail) {
+      sendEmailMessage({
+        to: normalizedEmail,
+        subject: `Selamat! +${claimToken.points} Poin dari ${claimToken.merchant.name}`,
+        text:
+          `Halo!\n\n` +
+          `Kamu baru saja mendapatkan +${claimToken.points} (${claimToken.pointSystem.name}) di ${claimToken.merchant.name}.\n` +
+          `Total saldo kamu saat ini: ${claimResult.wallet.totalPoints} poin.\n` +
+          (expiryNote ? `${expiryNote}\n` : '') +
+          `\nLihat kartu loyalitas kamu: ${walletUrl}\n`,
+      }).catch((err) => {
+        console.error('Async email send failed:', err);
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -266,6 +341,7 @@ export async function POST(
       newTotalBalance: claimResult.wallet.totalPoints,
       walletUrl,
       phone: normalizedPhone,
+      email: normalizedEmail,
       merchant: {
         name: claimToken.merchant.name,
         slug: claimToken.merchant.slug,

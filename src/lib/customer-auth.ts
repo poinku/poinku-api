@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
+import type { NextRequest } from 'next/server';
 import prisma from './prisma';
 
-export const CUSTOMER_SESSION_COOKIE = 'loyalti_customer_session';
+export const CUSTOMER_SESSION_COOKIE = 'poinku_customer_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export function normalizeEmail(rawEmail: string): string {
@@ -28,9 +29,17 @@ export async function createCustomerSession(accountId: string) {
   return { token, expiresAt };
 }
 
-export async function getCustomerSession() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(CUSTOMER_SESSION_COOKIE)?.value;
+export async function getCustomerSession(req?: NextRequest | Request) {
+  let token: string | undefined;
+  if (req) {
+    const auth = req.headers.get('authorization');
+    const match = auth?.match(/^Bearer\s+(.+)$/i);
+    if (match) token = match[1].trim();
+  }
+  if (!token) {
+    const cookieStore = await cookies();
+    token = cookieStore.get(CUSTOMER_SESSION_COOKIE)?.value;
+  }
   if (!token) return null;
 
   const session = await prisma.customerSession.findUnique({
@@ -60,12 +69,14 @@ export interface SerializedPhoneLink {
   id: string;
   phone: string;
   label: string | null;
+  verifiedAt: string | null;
   createdAt: string;
 }
 
 export interface SerializedWallet {
   id: string;
   customerPhone: string;
+  customerEmail: string | null;
   totalPoints: number;
   lifetimePoints: number;
   merchant: {
@@ -88,6 +99,7 @@ export interface SerializedTransaction {
   type: 'EARN' | 'REDEEM';
   points: number;
   phone: string;
+  email: string | null;
   merchant: {
     id: string;
     name: string;
@@ -108,7 +120,8 @@ export interface SerializedTransaction {
 export interface CustomerAccountOverview {
   account: {
     id: string;
-    email: string;
+    email: string | null;
+    emailVerifiedAt: string | null;
     name: string | null;
     createdAt: string;
   };
@@ -142,16 +155,27 @@ export async function getCustomerAccountOverview(
     id: link.id,
     phone: link.phone,
     label: link.label,
+    verifiedAt: link.verifiedAt ? link.verifiedAt.toISOString() : null,
     createdAt: link.createdAt.toISOString(),
   }));
 
   const linkedPhones = phoneLinks.map((l) => l.phone);
+  const accountEmail = account.email;
 
-  if (linkedPhones.length === 0) {
+  const customerOrFilters: Array<{ phone?: { in: string[] }; email?: string }> = [];
+  if (linkedPhones.length > 0) {
+    customerOrFilters.push({ phone: { in: linkedPhones } });
+  }
+  if (accountEmail) {
+    customerOrFilters.push({ email: accountEmail });
+  }
+
+  if (customerOrFilters.length === 0) {
     return {
       account: {
         id: account.id,
         email: account.email,
+        emailVerifiedAt: account.emailVerifiedAt ? account.emailVerifiedAt.toISOString() : null,
         name: account.name,
         createdAt: account.createdAt.toISOString(),
       },
@@ -169,12 +193,20 @@ export async function getCustomerAccountOverview(
   }
 
   const customers = await prisma.customer.findMany({
-    where: { phone: { in: linkedPhones } },
-    select: { id: true, phone: true },
+    where: { OR: customerOrFilters },
+    select: { id: true, phone: true, email: true },
   });
 
   const customerIds = customers.map((c) => c.id);
-  const phoneByCustomerId = new Map(customers.map((c) => [c.id, c.phone]));
+  const customerById = new Map(customers.map((c) => [c.id, c]));
+
+  const claimOrFilters: Array<{ claimedByPhone?: { in: string[] }; claimedByEmail?: string }> = [];
+  if (linkedPhones.length > 0) {
+    claimOrFilters.push({ claimedByPhone: { in: linkedPhones } });
+  }
+  if (accountEmail) {
+    claimOrFilters.push({ claimedByEmail: accountEmail });
+  }
 
   const [walletRows, claimRows, redemptionRows] = await Promise.all([
     customerIds.length > 0
@@ -201,29 +233,31 @@ export async function getCustomerAccountOverview(
           orderBy: { totalPoints: 'desc' },
         })
       : Promise.resolve([]),
-    prisma.claimToken.findMany({
-      where: {
-        status: 'CLAIMED',
-        claimedByPhone: { in: linkedPhones },
-      },
-      include: {
-        merchant: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            logoUrl: true,
-            primaryColor: true,
+    claimOrFilters.length > 0
+      ? prisma.claimToken.findMany({
+          where: {
+            status: 'CLAIMED',
+            OR: claimOrFilters,
           },
-        },
-        pointSystem: {
-          select: {
-            name: true,
+          include: {
+            merchant: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                logoUrl: true,
+                primaryColor: true,
+              },
+            },
+            pointSystem: {
+              select: {
+                name: true,
+              },
+            },
           },
-        },
-      },
-      orderBy: { claimedAt: 'desc' },
-    }),
+          orderBy: { claimedAt: 'desc' },
+        })
+      : Promise.resolve([]),
     customerIds.length > 0
       ? prisma.redemption.findMany({
           where: { customerId: { in: customerIds } },
@@ -248,25 +282,30 @@ export async function getCustomerAccountOverview(
       : Promise.resolve([]),
   ]);
 
-  const wallets: SerializedWallet[] = walletRows.map((w) => ({
-    id: w.id,
-    customerPhone: phoneByCustomerId.get(w.customerId) ?? '',
-    totalPoints: w.totalPoints,
-    lifetimePoints: w.lifetimePoints,
-    merchant: w.merchant,
-    activeBatches: w.pointBatches.map((b) => ({
-      id: b.id,
-      pointsRemaining: b.pointsRemaining,
-      expiresAt: b.expiresAt ? b.expiresAt.toISOString() : null,
-      createdAt: b.createdAt.toISOString(),
-    })),
-  }));
+  const wallets: SerializedWallet[] = walletRows.map((w) => {
+    const cust = customerById.get(w.customerId);
+    return {
+      id: w.id,
+      customerPhone: cust?.phone ?? '',
+      customerEmail: cust?.email ?? null,
+      totalPoints: w.totalPoints,
+      lifetimePoints: w.lifetimePoints,
+      merchant: w.merchant,
+      activeBatches: w.pointBatches.map((b) => ({
+        id: b.id,
+        pointsRemaining: b.pointsRemaining,
+        expiresAt: b.expiresAt ? b.expiresAt.toISOString() : null,
+        createdAt: b.createdAt.toISOString(),
+      })),
+    };
+  });
 
   const earnTransactions: SerializedTransaction[] = claimRows.map((c) => ({
     id: `earn_${c.id}`,
     type: 'EARN',
     points: c.points,
     phone: c.claimedByPhone ?? '',
+    email: c.claimedByEmail ?? null,
     merchant: c.merchant,
     title: c.pointSystem.name,
     subtitle: c.billReference ? `Bill: ${c.billReference}` : 'Klaim Stempel / Poin',
@@ -278,21 +317,25 @@ export async function getCustomerAccountOverview(
     createdAt: (c.claimedAt ?? c.createdAt).toISOString(),
   }));
 
-  const redeemTransactions: SerializedTransaction[] = redemptionRows.map((r) => ({
-    id: `redeem_${r.id}`,
-    type: 'REDEEM',
-    points: r.pointsSpent,
-    phone: phoneByCustomerId.get(r.customerId) ?? '',
-    merchant: r.merchant,
-    title: r.reward.title,
-    subtitle: `Voucher: ${r.voucherCode}`,
-    transactionAmount: null,
-    billReference: null,
-    voucherCode: r.voucherCode,
-    status: r.status,
-    expiresAt: r.expiresAt.toISOString(),
-    createdAt: r.createdAt.toISOString(),
-  }));
+  const redeemTransactions: SerializedTransaction[] = redemptionRows.map((r) => {
+    const cust = customerById.get(r.customerId);
+    return {
+      id: `redeem_${r.id}`,
+      type: 'REDEEM',
+      points: r.pointsSpent,
+      phone: cust?.phone ?? '',
+      email: cust?.email ?? null,
+      merchant: r.merchant,
+      title: r.reward.title,
+      subtitle: `Voucher: ${r.voucherCode}`,
+      transactionAmount: null,
+      billReference: null,
+      voucherCode: r.voucherCode,
+      status: r.status,
+      expiresAt: r.expiresAt.toISOString(),
+      createdAt: r.createdAt.toISOString(),
+    };
+  });
 
   const transactions = [...earnTransactions, ...redeemTransactions].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -304,6 +347,7 @@ export async function getCustomerAccountOverview(
     account: {
       id: account.id,
       email: account.email,
+      emailVerifiedAt: account.emailVerifiedAt ? account.emailVerifiedAt.toISOString() : null,
       name: account.name,
       createdAt: account.createdAt.toISOString(),
     },
