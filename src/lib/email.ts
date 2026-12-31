@@ -16,7 +16,7 @@ export async function sendEmailMessage({
   html,
 }: SendEmailParams): Promise<{ success: boolean; simulated: boolean; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.EMAIL_FROM?.trim() || 'Poinku <noreply@poinku.local>';
+  const from = process.env.EMAIL_FROM?.trim() || 'Poinku <noreply@poinku.app>';
 
   if (!apiKey) {
     console.log('\n========================================');

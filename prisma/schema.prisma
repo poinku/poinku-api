@@ -264,7 +264,9 @@ model CustomerSession {
 model MerchantAccount {
   id              String            @id @default(cuid())
   email           String            @unique
-  passwordHash    String
+  passwordHash    String?
+  googleId        String?           @unique
+  avatarUrl       String?
   name            String
   phone           String?
   createdAt       DateTime          @default(now())

@@ -22,7 +22,19 @@ export async function POST(req: NextRequest) {
     }
 
     const account = await prisma.merchantAccount.findUnique({ where: { email } });
-    if (!account || !verifyPassword(password, account.passwordHash)) {
+    if (!account) {
+      return NextResponse.json(
+        { error: 'Invalid email or password.' },
+        { status: 401 }
+      );
+    }
+    if (!account.passwordHash) {
+      return NextResponse.json(
+        { error: 'This account uses Google Sign-In. Please continue with Google.' },
+        { status: 401 }
+      );
+    }
+    if (!verifyPassword(password, account.passwordHash)) {
       return NextResponse.json(
         { error: 'Invalid email or password.' },
         { status: 401 }

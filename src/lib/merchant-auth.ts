@@ -75,6 +75,7 @@ export async function getMerchantSession(req?: NextRequest | Request) {
           email: true,
           name: true,
           phone: true,
+          avatarUrl: true,
           createdAt: true,
         },
       },
