@@ -267,6 +267,7 @@ model MerchantAccount {
   id              String            @id @default(cuid())
   email           String            @unique
   passwordHash    String?
+  ownerPinHash    String?           // Optional 4-8 digit PIN required for privileged owner actions on shared devices
   googleId        String?           @unique
   avatarUrl       String?
   name            String

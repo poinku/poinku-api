@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import {
   getMerchantAccountStores,
   getMerchantSession,
+  requireOwnerPrivilege,
   slugifyStoreName,
 } from '@/lib/merchant-auth';
 
@@ -21,6 +22,11 @@ export async function POST(req: NextRequest) {
     const session = await getMerchantSession(req);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const guard = await requireOwnerPrivilege(req, session);
+    if (!guard.ok) {
+      return NextResponse.json({ error: guard.error }, { status: guard.status });
     }
 
     const body = await req.json();

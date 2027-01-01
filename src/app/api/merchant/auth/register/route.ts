@@ -106,7 +106,10 @@ export async function POST(req: NextRequest) {
       success: true,
       token,
       expiresAt: expiresAt.toISOString(),
-      account,
+      account: {
+        ...account,
+        hasOwnerPin: false,
+      },
       stores,
     });
 

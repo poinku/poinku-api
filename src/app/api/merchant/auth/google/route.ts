@@ -112,6 +112,7 @@ export async function POST(req: NextRequest) {
         name: account.name,
         phone: account.phone,
         avatarUrl: account.avatarUrl,
+        hasOwnerPin: Boolean(account.ownerPinHash),
         createdAt: account.createdAt,
       },
       stores,

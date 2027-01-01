@@ -76,6 +76,7 @@ export async function getMerchantSession(req?: NextRequest | Request) {
           name: true,
           phone: true,
           avatarUrl: true,
+          ownerPinHash: true,
           createdAt: true,
         },
       },
@@ -90,6 +91,70 @@ export async function getMerchantSession(req?: NextRequest | Request) {
   }
 
   return session;
+}
+
+export function serializeMerchantAccount(account: {
+  id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  avatarUrl?: string | null;
+  ownerPinHash?: string | null;
+  createdAt: Date;
+}) {
+  return {
+    id: account.id,
+    email: account.email,
+    name: account.name,
+    phone: account.phone,
+    avatarUrl: account.avatarUrl ?? null,
+    hasOwnerPin: Boolean(account.ownerPinHash),
+    createdAt: account.createdAt,
+  };
+}
+
+/**
+ * Checks that the signed-in merchant account has OWNER role on the store (when merchantId provided)
+ * AND supplies a valid x-owner-pin header if the account has an Owner PIN configured.
+ */
+export async function requireOwnerPrivilege(
+  req: NextRequest | Request,
+  session: NonNullable<Awaited<ReturnType<typeof getMerchantSession>>>,
+  merchantId?: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (merchantId) {
+    const membership = await prisma.merchantMember.findUnique({
+      where: {
+        accountId_merchantId: {
+          accountId: session.account.id,
+          merchantId,
+        },
+      },
+    });
+    if (!membership) {
+      return { ok: false, status: 403, error: 'Forbidden' };
+    }
+    if (membership.role !== 'OWNER') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Only the store owner can perform this action.',
+      };
+    }
+  }
+
+  if (session.account.ownerPinHash) {
+    const providedPin = req.headers.get('x-owner-pin')?.trim() || '';
+    if (!providedPin || !verifyPassword(providedPin, session.account.ownerPinHash)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Owner PIN required. Unlock Owner Mode to perform this action.',
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 export async function getMerchantAccountStores(accountId: string) {

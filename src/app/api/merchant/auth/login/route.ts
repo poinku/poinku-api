@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
         email: account.email,
         name: account.name,
         phone: account.phone,
+        hasOwnerPin: Boolean(account.ownerPinHash),
         createdAt: account.createdAt,
       },
       stores,

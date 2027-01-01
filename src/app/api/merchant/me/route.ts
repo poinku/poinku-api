@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getMerchantAccountStores,
   getMerchantSession,
+  serializeMerchantAccount,
 } from '@/lib/merchant-auth';
 
 export async function GET(req: NextRequest) {
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
     const stores = await getMerchantAccountStores(session.account.id);
     return NextResponse.json({
       success: true,
-      account: session.account,
+      account: serializeMerchantAccount(session.account),
       stores,
     });
   } catch (error: unknown) {

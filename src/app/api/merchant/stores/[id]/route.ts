@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getMerchantSession } from '@/lib/merchant-auth';
+import {
+  getMerchantSession,
+  requireOwnerPrivilege,
+} from '@/lib/merchant-auth';
 
 export async function PATCH(
   req: NextRequest,
@@ -13,17 +16,9 @@ export async function PATCH(
     }
 
     const { id } = await params;
-    const membership = await prisma.merchantMember.findUnique({
-      where: {
-        accountId_merchantId: {
-          accountId: session.account.id,
-          merchantId: id,
-        },
-      },
-    });
-
-    if (!membership) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    const guard = await requireOwnerPrivilege(req, session, id);
+    if (!guard.ok) {
+      return NextResponse.json({ error: guard.error }, { status: guard.status });
     }
 
     const body = await req.json();
