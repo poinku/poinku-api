@@ -280,8 +280,8 @@ export async function POST(
     const baseUrl =
       process.env.NEXT_PUBLIC_APP_URL || `${req.nextUrl.protocol}//${req.nextUrl.host}`;
     const walletUrl = normalizedPhone
-      ? `${baseUrl}/wallet/${claimToken.merchant.slug}?phone=${encodeURIComponent(normalizedPhone)}`
-      : `${baseUrl}/wallet/${claimToken.merchant.slug}?email=${encodeURIComponent(normalizedEmail!)}`;
+      ? `${baseUrl}/store/${claimToken.merchant.slug}?phone=${encodeURIComponent(normalizedPhone)}`
+      : `${baseUrl}/store/${claimToken.merchant.slug}?email=${encodeURIComponent(normalizedEmail!)}`;
 
     // Format expiration note
     let expiryNote = '';

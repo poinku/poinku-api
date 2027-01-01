@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
         return { customer, wallet: updatedWallet, claimToken };
       });
 
-      const walletUrl = `${baseUrl}/wallet/${merchant.slug}?phone=${normalizedPhone}`;
+      const walletUrl = `${baseUrl}/store/${merchant.slug}?phone=${normalizedPhone}`;
 
       if (sendWhatsApp) {
         const activeRewards = await prisma.reward.findMany({
