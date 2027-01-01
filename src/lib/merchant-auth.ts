@@ -114,6 +114,32 @@ export async function getMerchantAccountStores(accountId: string) {
               pointValidityDays: true,
             },
           },
+          promotions: {
+            where: { isActive: true },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              bannerUrl: true,
+              startAt: true,
+              endAt: true,
+            },
+          },
+          rewards: {
+            where: { isActive: true },
+            orderBy: { pointsCost: 'asc' },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              imageUrl: true,
+              pointsCost: true,
+              pointSystemId: true,
+              voucherValidityDays: true,
+              endAt: true,
+            },
+          },
           _count: {
             select: {
               rewards: true,
@@ -140,6 +166,8 @@ export async function getMerchantAccountStores(accountId: string) {
     email: m.merchant.email,
     qrExpiryMinutes: m.merchant.qrExpiryMinutes,
     pointSystems: m.merchant.pointSystems,
+    promotions: m.merchant.promotions,
+    rewards: m.merchant.rewards,
     counts: m.merchant._count,
   }));
 }
