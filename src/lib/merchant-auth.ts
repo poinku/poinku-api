@@ -161,6 +161,7 @@ export async function getMerchantAccountStores(accountId: string) {
     slug: m.merchant.slug,
     description: m.merchant.description,
     logoUrl: m.merchant.logoUrl,
+    bannerUrl: m.merchant.bannerUrl,
     primaryColor: m.merchant.primaryColor,
     address: m.merchant.address,
     phone: m.merchant.phone,
