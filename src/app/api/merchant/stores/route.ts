@@ -68,8 +68,8 @@ export async function POST(req: NextRequest) {
       await tx.pointSystem.create({
         data: {
           merchantId: created.id,
-          name: `${name} Stamp Card`,
-          description: 'Collect stamps on every visit and unlock rewards.',
+          name: 'Poinku Stamp',
+          description: 'Collect Poinku Stamps on every visit and unlock rewards.',
           icon: 'star',
           ruleType: 'FIXED',
           pointsPerUnit: 1,
