@@ -103,6 +103,7 @@ export async function getMerchantAccountStores(accountId: string) {
             orderBy: { createdAt: 'asc' },
             select: {
               id: true,
+              promotionId: true,
               name: true,
               description: true,
               icon: true,

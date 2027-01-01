@@ -9,6 +9,7 @@ export async function POST(req: NextRequest) {
     const {
       merchantId,
       pointSystemId,
+      rewardType,
       points = 1,
       transactionAmount = 0,
       billReference,
@@ -18,6 +19,14 @@ export async function POST(req: NextRequest) {
     if (!merchantId) {
       return NextResponse.json(
         { error: 'merchantId is required' },
+        { status: 400 }
+      );
+    }
+
+    // Stamps are promotion-specific and cannot be issued generically without selecting the promotion
+    if (rewardType === 'STAMP' && !pointSystemId) {
+      return NextResponse.json(
+        { error: 'Please select which stamp promotion this stamp is for.' },
         { status: 400 }
       );
     }
