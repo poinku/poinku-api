@@ -22,10 +22,6 @@ export async function POST(req: NextRequest) {
         ? body.description.trim()
         : null;
     const pointsCost = Math.max(1, Number(body?.pointsCost) || 1);
-    const voucherValidityDays = Math.max(
-      0,
-      Number(body?.voucherValidityDays ?? 30)
-    );
 
     if (!promotionId) {
       return NextResponse.json(
@@ -77,7 +73,7 @@ export async function POST(req: NextRequest) {
         title,
         description,
         pointsCost,
-        voucherValidityDays,
+        voucherValidityDays: promotion.voucherValidityDays,
         startAt: promotion.startAt,
         endAt: promotion.endAt,
         isActive: true,

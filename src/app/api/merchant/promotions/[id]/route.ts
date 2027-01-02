@@ -19,7 +19,14 @@ export async function PATCH(
     const { id } = await params;
     const promotion = await prisma.promotion.findUnique({
       where: { id },
-      select: { id: true, merchantId: true, currency: true, startAt: true, endAt: true },
+      select: {
+        id: true,
+        merchantId: true,
+        currency: true,
+        startAt: true,
+        endAt: true,
+        voucherValidityType: true,
+      },
     });
 
     if (!promotion) {
@@ -47,6 +54,9 @@ export async function PATCH(
       bannerUrl?: string | null;
       startAt?: Date;
       endAt?: Date;
+      voucherValidityType?: 'PROMOTION_PERIOD' | 'DAYS_AFTER_AWARD' | 'FIXED_DATE';
+      voucherValidityDays?: number;
+      voucherExpiresAt?: Date | null;
       isActive?: boolean;
     } = {};
 
@@ -100,23 +110,94 @@ export async function PATCH(
       );
     }
 
+    if ('voucherValidityType' in body) {
+      const allowed = ['PROMOTION_PERIOD', 'DAYS_AFTER_AWARD', 'FIXED_DATE'];
+      if (!allowed.includes(body.voucherValidityType)) {
+        return NextResponse.json(
+          { error: 'Invalid voucher validity type.' },
+          { status: 400 }
+        );
+      }
+      data.voucherValidityType = body.voucherValidityType;
+    }
+
+    if ('voucherValidityDays' in body) {
+      const days = Number(body.voucherValidityDays);
+      if (!Number.isFinite(days) || days < 0) {
+        return NextResponse.json(
+          { error: 'Voucher validity days must be 0 or greater.' },
+          { status: 400 }
+        );
+      }
+      data.voucherValidityDays = Math.floor(days);
+    }
+
+    if ('voucherExpiresAt' in body) {
+      if (body.voucherExpiresAt) {
+        const d = new Date(body.voucherExpiresAt);
+        if (Number.isNaN(d.getTime())) {
+          return NextResponse.json(
+            { error: 'Invalid voucher expiry date.' },
+            { status: 400 }
+          );
+        }
+        data.voucherExpiresAt = d;
+      } else {
+        data.voucherExpiresAt = null;
+      }
+    }
+
+    const effectiveValidityType =
+      data.voucherValidityType ?? promotion.voucherValidityType;
+    if (effectiveValidityType === 'FIXED_DATE' && 'voucherValidityType' in body && !data.voucherExpiresAt) {
+      return NextResponse.json(
+        { error: 'Please select a fixed expiry date for vouchers.' },
+        { status: 400 }
+      );
+    }
+
     if (typeof body?.isActive === 'boolean') {
       data.isActive = body.isActive;
     }
 
-    const updated = await prisma.promotion.update({
-      where: { id },
-      data,
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        bannerUrl: true,
-        currency: true,
-        startAt: true,
-        endAt: true,
-        isActive: true,
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      const p = await tx.promotion.update({
+        where: { id },
+        data,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          bannerUrl: true,
+          currency: true,
+          startAt: true,
+          endAt: true,
+          voucherValidityType: true,
+          voucherValidityDays: true,
+          voucherExpiresAt: true,
+          isActive: true,
+        },
+      });
+
+      // Keep child vouchers in sync with the promotion's date & validity configuration
+      const rewardSync: {
+        startAt?: Date;
+        endAt?: Date;
+        voucherValidityDays?: number;
+      } = {};
+      if (data.startAt !== undefined) rewardSync.startAt = data.startAt;
+      if (data.endAt !== undefined) rewardSync.endAt = data.endAt;
+      if (data.voucherValidityDays !== undefined) {
+        rewardSync.voucherValidityDays = data.voucherValidityDays;
+      }
+      if (Object.keys(rewardSync).length > 0) {
+        await tx.reward.updateMany({
+          where: { promotionId: id },
+          data: rewardSync,
+        });
+      }
+
+      return p;
     });
 
     const stores = await getMerchantAccountStores(session.account.id);

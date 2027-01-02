@@ -117,16 +117,25 @@ enum PromotionCurrency {
   POIN
 }
 
+enum VoucherValidityType {
+  PROMOTION_PERIOD
+  DAYS_AFTER_AWARD
+  FIXED_DATE
+}
+
 model Promotion {
-  id              String            @id @default(cuid())
-  merchantId      String
-  title           String
-  description     String?
-  bannerUrl       String?
-  currency        PromotionCurrency @default(STAMP) // Immutable once created: STAMP or POIN
-  startAt         DateTime
-  endAt           DateTime
-  isActive        Boolean           @default(true)
+  id                  String              @id @default(cuid())
+  merchantId          String
+  title               String
+  description         String?
+  bannerUrl           String?
+  currency            PromotionCurrency   @default(STAMP) // Immutable once created: STAMP or POIN
+  startAt             DateTime
+  endAt               DateTime
+  voucherValidityType VoucherValidityType @default(DAYS_AFTER_AWARD)
+  voucherValidityDays Int                 @default(30) // Used when DAYS_AFTER_AWARD (0 = no expiry)
+  voucherExpiresAt    DateTime?           // Used when FIXED_DATE
+  isActive            Boolean             @default(true)
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 

@@ -190,6 +190,9 @@ export async function getMerchantAccountStores(accountId: string) {
               currency: true,
               startAt: true,
               endAt: true,
+              voucherValidityType: true,
+              voucherValidityDays: true,
+              voucherExpiresAt: true,
               isActive: true,
               rewards: {
                 orderBy: { pointsCost: 'asc' },

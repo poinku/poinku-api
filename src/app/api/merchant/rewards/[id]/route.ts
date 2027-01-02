@@ -45,7 +45,6 @@ export async function PATCH(
       description?: string | null;
       imageUrl?: string | null;
       pointsCost?: number;
-      voucherValidityDays?: number;
       isActive?: boolean;
     } = {};
 
@@ -80,16 +79,6 @@ export async function PATCH(
         );
       }
       data.pointsCost = Math.floor(cost);
-    }
-    if ('voucherValidityDays' in body) {
-      const days = Number(body.voucherValidityDays);
-      if (!Number.isFinite(days) || days < 0) {
-        return NextResponse.json(
-          { error: 'Voucher validity days must be 0 or greater.' },
-          { status: 400 }
-        );
-      }
-      data.voucherValidityDays = Math.floor(days);
     }
     if (typeof body?.isActive === 'boolean') {
       data.isActive = body.isActive;

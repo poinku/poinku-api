@@ -90,6 +90,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const validValidityTypes = ['PROMOTION_PERIOD', 'DAYS_AFTER_AWARD', 'FIXED_DATE'] as const;
+    const voucherValidityType: (typeof validValidityTypes)[number] =
+      validValidityTypes.includes(body?.voucherValidityType)
+        ? body.voucherValidityType
+        : 'DAYS_AFTER_AWARD';
+
     const voucherTitle =
       typeof body?.voucherTitle === 'string' ? body.voucherTitle.trim() : '';
     const voucherCost = Math.max(
@@ -101,6 +107,23 @@ export async function POST(req: NextRequest) {
       Number(body?.voucherValidityDays ?? 30)
     );
 
+    let voucherExpiresAt: Date | null = null;
+    if (voucherValidityType === 'FIXED_DATE') {
+      if (!body?.voucherExpiresAt) {
+        return NextResponse.json(
+          { error: 'Please select a fixed expiry date for vouchers.' },
+          { status: 400 }
+        );
+      }
+      voucherExpiresAt = new Date(body.voucherExpiresAt);
+      if (Number.isNaN(voucherExpiresAt.getTime())) {
+        return NextResponse.json(
+          { error: 'Invalid voucher expiry date.' },
+          { status: 400 }
+        );
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const promotion = await tx.promotion.create({
         data: {
@@ -110,6 +133,9 @@ export async function POST(req: NextRequest) {
           currency: promotionType,
           startAt,
           endAt,
+          voucherValidityType,
+          voucherValidityDays,
+          voucherExpiresAt,
           isActive: true,
         },
       });

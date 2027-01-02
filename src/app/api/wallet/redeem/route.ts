@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
 
     const reward = await prisma.reward.findUnique({
       where: { id: rewardId },
-      include: { merchant: true },
+      include: { merchant: true, promotion: true },
     });
 
     if (!reward) {
@@ -72,10 +72,20 @@ export async function POST(req: NextRequest) {
     const codeSegment = crypto.randomBytes(4).toString('hex').toUpperCase();
     const voucherCode = `LOK-${codeSegment.slice(0, 4)}-${codeSegment.slice(4)}`;
 
-    // Voucher expiry: now + reward.voucherValidityDays
-    const voucherExpiresAt = new Date(
-      Date.now() + reward.voucherValidityDays * 24 * 60 * 60 * 1000
-    );
+    // Compute voucher expiry strictly from the parent promotion's validity configuration
+    let voucherExpiresAt: Date;
+    const promo = reward.promotion;
+    if (promo?.voucherValidityType === 'PROMOTION_PERIOD') {
+      voucherExpiresAt = promo.endAt;
+    } else if (promo?.voucherValidityType === 'FIXED_DATE' && promo.voucherExpiresAt) {
+      voucherExpiresAt = promo.voucherExpiresAt;
+    } else {
+      const days = promo?.voucherValidityDays ?? reward.voucherValidityDays;
+      voucherExpiresAt =
+        days > 0
+          ? new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+          : new Date('2099-12-31T23:59:59.000Z');
+    }
 
     // Run deduction with FIFO batch logic in transaction
     const result = await prisma.$transaction(async (tx) => {
