@@ -181,7 +181,6 @@ export async function getMerchantAccountStores(accountId: string) {
             },
           },
           promotions: {
-            where: { isActive: true },
             orderBy: { createdAt: 'desc' },
             select: {
               id: true,
@@ -190,6 +189,7 @@ export async function getMerchantAccountStores(accountId: string) {
               bannerUrl: true,
               startAt: true,
               endAt: true,
+              isActive: true,
             },
           },
           rewards: {
