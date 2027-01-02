@@ -112,20 +112,27 @@ model SubscriptionEvent {
   @@index([merchantId, createdAt])
 }
 
+enum PromotionCurrency {
+  STAMP
+  POIN
+}
+
 model Promotion {
-  id              String         @id @default(cuid())
+  id              String            @id @default(cuid())
   merchantId      String
   title           String
   description     String?
   bannerUrl       String?
+  currency        PromotionCurrency @default(STAMP) // Immutable once created: STAMP or POIN
   startAt         DateTime
   endAt           DateTime
-  isActive        Boolean        @default(true)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
-  merchant        Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  merchant        Merchant          @relation(fields: [merchantId], references: [id], onDelete: Cascade)
   pointSystems    PointSystem[]
+  rewards         Reward[]
 }
 
 model PointSystem {
@@ -163,11 +170,12 @@ model PointSystem {
 model Reward {
   id                    String       @id @default(cuid())
   merchantId            String
-  pointSystemId         String?      // Can belong to a specific point system or merchant general
+  promotionId           String?      // Every voucher belongs to a specific promotion (enforced in API)
+  pointSystemId         String?      // Linked point system matching the promotion's currency
   title                 String       // e.g. "Free Americano", "Diskon 20% Maks Rp25.000"
   description           String?
   imageUrl              String?
-  pointsCost            Int          // Number of stamps/points needed
+  pointsCost            Int          // Number of stamps/poin needed
   quota                 Int?         // Total stock/quota available (null = unlimited)
   redeemedCount         Int          @default(0)
   
@@ -182,6 +190,7 @@ model Reward {
   updatedAt             DateTime     @updatedAt
 
   merchant              Merchant     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  promotion             Promotion?   @relation(fields: [promotionId], references: [id], onDelete: Cascade)
   pointSystem           PointSystem? @relation(fields: [pointSystemId], references: [id], onDelete: SetNull)
   redemptions           Redemption[]
 }

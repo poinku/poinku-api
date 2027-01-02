@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
           merchantId,
           title,
           description,
+          currency: promotionType,
           startAt,
           endAt,
           isActive: true,
@@ -160,6 +161,7 @@ export async function POST(req: NextRequest) {
         reward = await tx.reward.create({
           data: {
             merchantId,
+            promotionId: promotion.id,
             pointSystemId: pointSystem.id,
             title: voucherTitle,
             description:

@@ -187,9 +187,25 @@ export async function getMerchantAccountStores(accountId: string) {
               title: true,
               description: true,
               bannerUrl: true,
+              currency: true,
               startAt: true,
               endAt: true,
               isActive: true,
+              rewards: {
+                orderBy: { pointsCost: 'asc' },
+                select: {
+                  id: true,
+                  promotionId: true,
+                  title: true,
+                  description: true,
+                  imageUrl: true,
+                  pointsCost: true,
+                  pointSystemId: true,
+                  voucherValidityDays: true,
+                  endAt: true,
+                  isActive: true,
+                },
+              },
             },
           },
           rewards: {
@@ -197,6 +213,7 @@ export async function getMerchantAccountStores(accountId: string) {
             orderBy: { pointsCost: 'asc' },
             select: {
               id: true,
+              promotionId: true,
               title: true,
               description: true,
               imageUrl: true,

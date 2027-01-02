@@ -19,7 +19,7 @@ export async function PATCH(
     const { id } = await params;
     const promotion = await prisma.promotion.findUnique({
       where: { id },
-      select: { id: true, merchantId: true, startAt: true, endAt: true },
+      select: { id: true, merchantId: true, currency: true, startAt: true, endAt: true },
     });
 
     if (!promotion) {
@@ -32,6 +32,15 @@ export async function PATCH(
     }
 
     const body = await req.json();
+
+    // Promotion currency (STAMP vs POIN) is immutable once created
+    if ('currency' in body && body.currency !== promotion.currency) {
+      return NextResponse.json(
+        { error: 'Promotion currency (Stamp or Poin) cannot be changed after creation.' },
+        { status: 400 }
+      );
+    }
+
     const data: {
       title?: string;
       description?: string | null;
@@ -103,6 +112,7 @@ export async function PATCH(
         title: true,
         description: true,
         bannerUrl: true,
+        currency: true,
         startAt: true,
         endAt: true,
         isActive: true,
