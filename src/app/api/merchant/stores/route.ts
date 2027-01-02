@@ -6,6 +6,7 @@ import {
   requireOwnerPrivilege,
   slugifyStoreName,
 } from '@/lib/merchant-auth';
+import { getHighestPlanForAccount, planLimitErrorResponse } from '@/lib/plans';
 
 export async function GET(req: NextRequest) {
   const session = await getMerchantSession(req);
@@ -27,6 +28,21 @@ export async function POST(req: NextRequest) {
     const guard = await requireOwnerPrivilege(req, session);
     if (!guard.ok) {
       return NextResponse.json({ error: guard.error }, { status: guard.status });
+    }
+
+    const accountPlan = await getHighestPlanForAccount(session.account.id);
+    if (
+      accountPlan.currentOutlets >= 1 &&
+      accountPlan.maxOutlets !== null &&
+      accountPlan.currentOutlets >= accountPlan.maxOutlets
+    ) {
+      return planLimitErrorResponse({
+        code: 'OUTLET_LIMIT_REACHED',
+        message: `Outlet limit reached (${accountPlan.currentOutlets}/${accountPlan.maxOutlets}). Upgrade your plan to add more outlets.`,
+        upgradeTo: accountPlan.effectivePlan === 'STARTER' ? 'GROWTH' : 'BUSINESS',
+        current: accountPlan.currentOutlets,
+        limit: accountPlan.maxOutlets,
+      });
     }
 
     const body = await req.json();

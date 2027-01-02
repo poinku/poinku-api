@@ -5,6 +5,11 @@ import {
   getMerchantSession,
   requireOwnerPrivilege,
 } from '@/lib/merchant-auth';
+import {
+  countActivePromotions,
+  getEffectiveLimits,
+  planLimitErrorResponse,
+} from '@/lib/plans';
 
 export async function POST(req: NextRequest) {
   try {
@@ -33,6 +38,43 @@ export async function POST(req: NextRequest) {
     const guard = await requireOwnerPrivilege(req, session, merchantId);
     if (!guard.ok) {
       return NextResponse.json({ error: guard.error }, { status: guard.status });
+    }
+
+    const merchant = await prisma.merchant.findUnique({
+      where: { id: merchantId },
+      select: {
+        plan: true,
+        subscriptionStatus: true,
+        planExpiresAt: true,
+        overrideMonthlyClaims: true,
+        overrideMaxPromotions: true,
+        overrideMaxRewards: true,
+      },
+    });
+    if (!merchant) {
+      return NextResponse.json({ error: 'Store not found.' }, { status: 404 });
+    }
+
+    const limits = getEffectiveLimits(merchant);
+    if (promotionType === 'POIN' && !limits.allowAmountRatioPoin) {
+      return planLimitErrorResponse({
+        code: 'POIN_PLAN_REQUIRED',
+        message: 'Poinku Poin (spend-based AMOUNT_RATIO rules) requires the Growth plan or higher.',
+        upgradeTo: 'GROWTH',
+      });
+    }
+
+    if (limits.maxActivePromotions !== null) {
+      const activePromos = await countActivePromotions(merchantId);
+      if (activePromos >= limits.maxActivePromotions) {
+        return planLimitErrorResponse({
+          code: 'PLAN_LIMIT_REACHED',
+          message: `Active promotion limit reached (${activePromos}/${limits.maxActivePromotions}) for the ${limits.label} plan.`,
+          upgradeTo: limits.effectivePlan === 'STARTER' ? 'GROWTH' : 'BUSINESS',
+          current: activePromos,
+          limit: limits.maxActivePromotions,
+        });
+      }
     }
 
     const now = new Date();

@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import QRCode from 'qrcode';
 import crypto from 'crypto';
+import { getMerchantSession } from '@/lib/merchant-auth';
+import {
+  countMonthlyClaimedTokens,
+  getEffectiveLimits,
+  planLimitErrorResponse,
+} from '@/lib/plans';
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,11 +37,56 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Verify merchant and fetch configured QR expiration minutes
+    // Verify membership when caller presents a session (keeps legacy Android client working until updated)
+    const session = await getMerchantSession(req);
+    if (session) {
+      const membership = await prisma.merchantMember.findUnique({
+        where: {
+          accountId_merchantId: {
+            accountId: session.account.id,
+            merchantId,
+          },
+        },
+        select: { id: true },
+      });
+      if (!membership) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+    }
+
+    // Verify merchant and fetch plan entitlements + configured QR expiration minutes
     const merchant = await prisma.merchant.findUnique({
       where: { id: merchantId },
-      select: { qrExpiryMinutes: true },
+      select: {
+        qrExpiryMinutes: true,
+        plan: true,
+        subscriptionStatus: true,
+        planExpiresAt: true,
+        overrideMonthlyClaims: true,
+        overrideMaxPromotions: true,
+        overrideMaxRewards: true,
+      },
     });
+    if (!merchant) {
+      return NextResponse.json(
+        { error: 'Merchant not found' },
+        { status: 404 }
+      );
+    }
+
+    const limits = getEffectiveLimits(merchant);
+    if (limits.maxMonthlyClaims !== null) {
+      const claimedThisMonth = await countMonthlyClaimedTokens(merchantId);
+      if (claimedThisMonth >= limits.maxMonthlyClaims) {
+        return planLimitErrorResponse({
+          code: 'MONTHLY_CLAIM_LIMIT_REACHED',
+          message: `Monthly claim limit reached (${claimedThisMonth}/${limits.maxMonthlyClaims}) for the ${limits.label} plan.`,
+          upgradeTo: limits.effectivePlan === 'STARTER' ? 'GROWTH' : 'BUSINESS',
+          current: claimedThisMonth,
+          limit: limits.maxMonthlyClaims,
+        });
+      }
+    }
 
     let selectedPointSystemId = pointSystemId;
     if (!selectedPointSystemId) {
@@ -52,8 +103,9 @@ export async function POST(req: NextRequest) {
       selectedPointSystemId = defaultPs.id;
     }
 
-    const effectiveExpiryMinutes =
-      Number(expiryMinutes) || merchant?.qrExpiryMinutes || 15;
+    const effectiveExpiryMinutes = limits.allowCustomQrExpiry
+      ? Number(expiryMinutes) || merchant.qrExpiryMinutes || 15
+      : 15;
 
     // Generate secure random token
     const token = crypto.randomBytes(8).toString('hex');

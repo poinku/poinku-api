@@ -1,6 +1,12 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
+import type { PlanCode, SubscriptionStatus } from '@prisma/client';
 import prisma from './prisma';
+import {
+  PLAN_LIMITS,
+  getCurrentMonthStart,
+  getEffectiveLimits,
+} from './plans';
 
 export const SYSTEM_ADMIN_COOKIE = 'poinku_system_admin_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -66,6 +72,9 @@ export async function isSystemAdminAuthenticated(): Promise<boolean> {
 export interface SystemAdminOverview {
   stats: {
     merchantsCount: number;
+    paidMerchantsCount: number;
+    estimatedMrrIdr: number;
+    totalWaCreditsOutstanding: number;
     customersCount: number;
     emailAccountsCount: number;
     boundPhonesCount: number;
@@ -89,6 +98,20 @@ export interface SystemAdminOverview {
     hasFonnteToken: boolean;
     hasApiKey: boolean;
     apiKeyPreview: string | null;
+    plan: PlanCode;
+    effectivePlan: PlanCode;
+    subscriptionStatus: SubscriptionStatus;
+    planExpiresAt: string | null;
+    billingNotes: string | null;
+    waMonthlyAllowance: number;
+    waAllowanceRemaining: number;
+    waBonusCredits: number;
+    waAllowanceResetAt: string | null;
+    monthlyClaimsUsed: number;
+    monthlyClaimsLimit: number | null;
+    overrideMonthlyClaims: number | null;
+    overrideMaxPromotions: number | null;
+    overrideMaxRewards: number | null;
     createdAt: string;
     counts: {
       wallets: number;
@@ -146,8 +169,11 @@ export interface SystemAdminOverview {
 }
 
 export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
+  const monthStart = getCurrentMonthStart();
+
   const [
     merchants,
+    monthlyClaimGroups,
     customersCount,
     customerAccounts,
     boundPhonesCount,
@@ -174,6 +200,14 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
         },
       },
       orderBy: { createdAt: 'desc' },
+    }),
+    prisma.claimToken.groupBy({
+      by: ['merchantId'],
+      where: {
+        status: 'CLAIMED',
+        claimedAt: { gte: monthStart },
+      },
+      _count: { _all: true },
     }),
     prisma.customer.count(),
     prisma.customerAccount.findMany({
@@ -220,21 +254,24 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
     }),
   ]);
 
-  return {
-    stats: {
-      merchantsCount: merchants.length,
-      customersCount,
-      emailAccountsCount: customerAccounts.length,
-      boundPhonesCount,
-      totalActivePoints: walletAgg._sum.totalPoints ?? 0,
-      totalLifetimePoints: walletAgg._sum.lifetimePoints ?? 0,
-      claimedTokensCount,
-      pendingTokensCount,
-      redemptionsCount,
-      notificationsSentCount,
-      notificationsFailedCount,
-    },
-    merchants: merchants.map((m) => ({
+  const monthlyClaimsByMerchant = new Map<string, number>();
+  for (const row of monthlyClaimGroups) {
+    monthlyClaimsByMerchant.set(row.merchantId, row._count._all);
+  }
+
+  let paidMerchantsCount = 0;
+  let estimatedMrrIdr = 0;
+  let totalWaCreditsOutstanding = 0;
+
+  const merchantRows = merchants.map((m) => {
+    const limits = getEffectiveLimits(m);
+    if (limits.effectivePlan !== 'STARTER') {
+      paidMerchantsCount += 1;
+      estimatedMrrIdr += PLAN_LIMITS[limits.effectivePlan].monthlyPriceIdr;
+    }
+    totalWaCreditsOutstanding += m.waAllowanceRemaining + m.waBonusCredits;
+
+    return {
       id: m.id,
       name: m.name,
       slug: m.slug,
@@ -246,9 +283,43 @@ export async function getSystemAdminOverview(): Promise<SystemAdminOverview> {
       hasFonnteToken: Boolean(m.fonnteToken && m.fonnteToken.trim().length > 0),
       hasApiKey: Boolean(m.apiKey),
       apiKeyPreview: m.apiKey ? `${m.apiKey.slice(0, 12)}••••${m.apiKey.slice(-4)}` : null,
+      plan: m.plan,
+      effectivePlan: limits.effectivePlan,
+      subscriptionStatus: m.subscriptionStatus,
+      planExpiresAt: m.planExpiresAt ? m.planExpiresAt.toISOString() : null,
+      billingNotes: m.billingNotes,
+      waMonthlyAllowance: m.waMonthlyAllowance,
+      waAllowanceRemaining: m.waAllowanceRemaining,
+      waBonusCredits: m.waBonusCredits,
+      waAllowanceResetAt: m.waAllowanceResetAt ? m.waAllowanceResetAt.toISOString() : null,
+      monthlyClaimsUsed: monthlyClaimsByMerchant.get(m.id) ?? 0,
+      monthlyClaimsLimit: limits.maxMonthlyClaims,
+      overrideMonthlyClaims: m.overrideMonthlyClaims,
+      overrideMaxPromotions: m.overrideMaxPromotions,
+      overrideMaxRewards: m.overrideMaxRewards,
       createdAt: m.createdAt.toISOString(),
       counts: m._count,
-    })),
+    };
+  });
+
+  return {
+    stats: {
+      merchantsCount: merchants.length,
+      paidMerchantsCount,
+      estimatedMrrIdr,
+      totalWaCreditsOutstanding,
+      customersCount,
+      emailAccountsCount: customerAccounts.length,
+      boundPhonesCount,
+      totalActivePoints: walletAgg._sum.totalPoints ?? 0,
+      totalLifetimePoints: walletAgg._sum.lifetimePoints ?? 0,
+      claimedTokensCount,
+      pendingTokensCount,
+      redemptionsCount,
+      notificationsSentCount,
+      notificationsFailedCount,
+    },
+    merchants: merchantRows,
     customerAccounts: customerAccounts.map((acc) => ({
       id: acc.id,
       email: acc.email || '(WhatsApp Only)',

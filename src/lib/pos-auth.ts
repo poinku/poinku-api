@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import type { Merchant, PointSystem } from '@prisma/client';
+import { getEffectiveLimits, planLimitErrorResponse } from '@/lib/plans';
 
 /**
  * Generates a prefixed, cryptographically random API key for external POS integrations.
@@ -60,6 +61,17 @@ export async function authenticatePosRequest(
         },
         { status: 401 }
       ),
+    };
+  }
+
+  const limits = getEffectiveLimits(merchant);
+  if (!limits.allowPosApi) {
+    return {
+      error: planLimitErrorResponse({
+        code: 'POS_API_PLAN_REQUIRED',
+        message: 'External POS API integration requires the Business plan.',
+        upgradeTo: 'BUSINESS',
+      }),
     };
   }
 

@@ -10,6 +10,28 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum PlanCode {
+  STARTER
+  GROWTH
+  BUSINESS
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELLED
+}
+
+enum WaCreditTxType {
+  PLAN_GRANT
+  TOPUP_PURCHASE
+  MESSAGE_DEBIT
+  MESSAGE_REFUND
+  ADMIN_ADJUSTMENT
+  EXPIRE_RESET
+}
+
 model Merchant {
   id              String         @id @default(cuid())
   name            String
@@ -25,17 +47,69 @@ model Merchant {
   fonnteSender    String?        // Optional Fonnte sender device ID
   qrExpiryMinutes Int            @default(15)   // QR code expiration validity in minutes (managed by admin)
   apiKey          String?        @unique        // External POS integration API key (e.g. loy_live_...)
+
+  // Monetization & Plan Entitlements
+  plan                    PlanCode           @default(STARTER)
+  subscriptionStatus      SubscriptionStatus @default(ACTIVE)
+  planStartedAt           DateTime           @default(now())
+  planExpiresAt           DateTime?          // null = never expires (STARTER)
+  billingNotes            String?            // Admin note e.g. invoice ref / contract
+
+  // Platform-managed WhatsApp credits (used only when merchant.fonnteToken is empty)
+  waMonthlyAllowance      Int                @default(0)
+  waAllowanceRemaining    Int                @default(0)
+  waAllowanceResetAt      DateTime?
+  waBonusCredits          Int                @default(0) // Purchased prepaid packs (do not reset)
+
+  // Optional per-merchant admin overrides (null = use default limit for plan)
+  overrideMonthlyClaims   Int?
+  overrideMaxPromotions   Int?
+  overrideMaxRewards      Int?
+
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
-  promotions      Promotion[]
-  pointSystems    PointSystem[]
-  rewards         Reward[]
-  claimTokens     ClaimToken[]
-  wallets         CustomerWallet[]
-  pointBatches    PointBatch[]
-  redemptions     Redemption[]
-  members         MerchantMember[]
+  promotions           Promotion[]
+  pointSystems         PointSystem[]
+  rewards              Reward[]
+  claimTokens          ClaimToken[]
+  wallets              CustomerWallet[]
+  pointBatches         PointBatch[]
+  redemptions          Redemption[]
+  members              MerchantMember[]
+  waCreditTransactions WaCreditTransaction[]
+  subscriptionEvents   SubscriptionEvent[]
+}
+
+model WaCreditTransaction {
+  id           String         @id @default(cuid())
+  merchantId   String
+  type         WaCreditTxType
+  amount       Int            // Positive for grant/topup/refund, negative for debit
+  balanceAfter Int            // Total remaining (allowance + bonus) after tx
+  reference    String?        // e.g. NotificationLog ID, invoice #, admin note
+  createdAt    DateTime       @default(now())
+
+  merchant     Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, createdAt])
+}
+
+model SubscriptionEvent {
+  id            String             @id @default(cuid())
+  merchantId    String
+  fromPlan      PlanCode?
+  toPlan        PlanCode
+  status        SubscriptionStatus
+  amountIdr     Int                @default(0)
+  billingPeriod String?            // e.g. "MONTHLY", "ANNUAL", "TRIAL"
+  reference     String?            // Transfer/QRIS/invoice ref
+  actor         String             @default("SYSTEM_ADMIN")
+  createdAt     DateTime           @default(now())
+
+  merchant      Merchant           @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, createdAt])
 }
 
 model Promotion {

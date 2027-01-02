@@ -1,4 +1,9 @@
 import prisma from './prisma';
+import {
+  refundPlatformWaCredit,
+  reservePlatformWaCredit,
+  type WaCreditSource,
+} from './plans';
 
 export interface SendWhatsAppParams {
   phone: string;
@@ -58,7 +63,39 @@ export async function sendWhatsAppMessage({
   customToken,
 }: SendWhatsAppParams): Promise<{ success: boolean; data?: FonnteResponse; error?: string }> {
   const normalizedTarget = normalizePhoneNumber(phone);
-  const token = customToken || process.env.FONNTE_DEFAULT_TOKEN || '';
+  const usingMerchantToken = Boolean(customToken && customToken.trim() !== '');
+  const token = usingMerchantToken ? customToken!.trim() : process.env.FONNTE_DEFAULT_TOKEN || '';
+
+  // Debit platform-managed WhatsApp credit when using Poinku's default sender for a merchant.
+  // Merchant-owned Fonnte tokens (BYO) and non-merchant system OTPs are not debited.
+  let reservedCreditSource: WaCreditSource | null = null;
+  if (merchantId && !usingMerchantToken) {
+    const reservation = await reservePlatformWaCredit(
+      merchantId,
+      `WA to ${normalizedTarget}`
+    );
+    if (!reservation.allowed) {
+      await prisma.notificationLog.create({
+        data: {
+          phone: normalizedTarget,
+          merchantId,
+          customerId,
+          provider: 'FONNTE',
+          message,
+          status: 'FAILED',
+          apiResponse: JSON.stringify({
+            error: 'INSUFFICIENT_WA_CREDITS',
+            note: 'Platform-managed WhatsApp credit balance is 0 and no custom Fonnte token is configured.',
+          }),
+        },
+      });
+      return {
+        success: false,
+        error: 'INSUFFICIENT_WA_CREDITS',
+      };
+    }
+    reservedCreditSource = reservation.source ?? null;
+  }
 
   // If no token configured, simulate sending & log to database
   if (!token || token.trim() === '') {
@@ -121,12 +158,26 @@ export async function sendWhatsAppMessage({
     });
 
     if (!result.status) {
+      if (merchantId && reservedCreditSource) {
+        await refundPlatformWaCredit(
+          merchantId,
+          reservedCreditSource,
+          `Refund failed Fonnte send to ${normalizedTarget}`
+        ).catch(() => {});
+      }
       console.error('Fonnte API error response:', result);
       return { success: false, error: result.reason || 'Failed to send WhatsApp message via Fonnte' };
     }
 
     return { success: true, data: result };
   } catch (err: unknown) {
+    if (merchantId && reservedCreditSource) {
+      await refundPlatformWaCredit(
+        merchantId,
+        reservedCreditSource,
+        `Refund failed Fonnte request to ${normalizedTarget}`
+      ).catch(() => {});
+    }
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error('Fonnte API network exception:', err);
 
